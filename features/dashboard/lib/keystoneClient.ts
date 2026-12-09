@@ -5,7 +5,7 @@
 import { getAuthHeaders } from '@/features/dashboard/lib/cookies';
 import { GraphQLClient } from 'graphql-request';
 import { PUBLIC_REQUEST_ERROR, publicGraphQLErrorMessage, safeErrorSummary } from './security';
-import { getGraphQLEndpoint } from '@/features/dashboard/lib/getBaseUrl';
+import { getGraphQLEndpoint, getInternalRequestHeaders } from '@/features/dashboard/lib/getBaseUrl';
 
 // Define response type for keystoneClient
 export type KeystoneResponse<T = any> =
@@ -21,7 +21,7 @@ async function createGraphQLClient(): Promise<GraphQLClient> {
   return new GraphQLClient(endpoint, {
     credentials: 'include',
     redirect: 'error',
-    headers: authHeaders || {},
+    headers: { ...(authHeaders || {}), ...(await getInternalRequestHeaders()) },
   });
 }
 
@@ -107,7 +107,7 @@ async function _fetchGraphQLWithFiles(
     });
 
     // Prepare headers
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = await getInternalRequestHeaders();
 
     // Add auth headers if they exist
     if (authHeaders) {

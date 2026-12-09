@@ -1,43 +1,56 @@
 import { headers } from "next/headers";
+import {
+  appOriginFromHeaders,
+  configuredAppOrigin,
+  internalOriginHeaders,
+  loopbackOrigin,
+} from "@/features/keystone/lib/appOrigin";
 
 /**
- * Get the base URL for the application dynamically
- * Works both server-side and client-side without requiring environment variables
+ * Public base URL of the application (OAuth redirect URIs, redirects, links).
+ * APP_URL / NEXT_PUBLIC_APP_URL when set, otherwise the request Host.
+ * X-Forwarded-Host and X-Forwarded-Proto are never read.
  */
-
 export async function getBaseUrl(): Promise<string> {
   // Client-side: use window.location
   if (typeof window !== 'undefined') {
     return window.location.origin;
   }
 
-  // Server-side: try to get from headers
-  if (typeof process !== 'undefined') {
-    try {
-      // Import headers from next/headers (only works in app directory)
-      const headersList = await headers();
-      
-      // Try x-forwarded-host first (common in production deployments)
-      const host = headersList.get('x-forwarded-host') || headersList.get('host');
-      const protocol = headersList.get('x-forwarded-proto') || 'https';
-      
-      if (host) {
-        return `${protocol}://${host}`;
-      }
-    } catch (e) {
-      // headers() might not be available in all contexts (e.g., API routes)
-      // Fall through to default
-    }
-  }
+  const configured = configuredAppOrigin();
+  if (configured) return configured;
 
-  // Production fallback - return empty string and let relative URLs work
-  return '';
+  try {
+    const headersList = await headers();
+    return appOriginFromHeaders((name) => headersList.get(name)) || '';
+  } catch (e) {
+    // headers() is not available outside a request
+    return '';
+  }
+}
+
+/**
+ * Base URL for calls this server makes to itself (GraphQL, MCP): loopback,
+ * so no request header can redirect them. In the browser it is the page origin.
+ */
+export async function getInternalBaseUrl(): Promise<string> {
+  if (typeof window !== 'undefined') {
+    return window.location.origin;
+  }
+  return loopbackOrigin() ?? await getBaseUrl();
+}
+
+/**
+ * Headers to add to a loopback call so the handler still knows the public origin.
+ */
+export async function getInternalRequestHeaders(): Promise<Record<string, string>> {
+  if (typeof window !== 'undefined') return {};
+  return internalOriginHeaders(await getBaseUrl());
 }
 
 /**
  * Get the GraphQL endpoint URL
  */
 export async function getGraphQLEndpoint(): Promise<string> {
-  const baseUrl = await getBaseUrl();
-  return `${baseUrl}/api/graphql`;
+  return `${await getInternalBaseUrl()}/api/graphql`;
 }

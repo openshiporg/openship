@@ -1,7 +1,7 @@
 import { convertToModelMessages, streamText, stepCountIs } from 'ai';
 import { createMCPClient } from '@ai-sdk/mcp';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { getBaseUrl } from '@/features/dashboard/lib/getBaseUrl';
+import { getInternalBaseUrl, getInternalRequestHeaders } from '@/features/dashboard/lib/getBaseUrl';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { IncomingMessage } from 'node:http';
 import { keystoneContext } from '@/features/keystone/context';
@@ -28,6 +28,28 @@ export async function POST(req: Request) {
     let maxTokens: number | undefined;
     const baseURL = 'https://openrouter.ai/api/v1';
 
+    // The assistant is a dashboard feature: a signed-in dashboard user is required
+    // whether the request uses the shared key or the user's own key.
+    // Reuse Keystone's session and permissions; forward only the session cookie,
+    // not bearer/API-key headers.
+    const context = await keystoneContext.withRequest({
+      headers: { cookie: req.headers.get('cookie') || '' },
+      method: req.method,
+      url: '/api/completion',
+    } as IncomingMessage);
+    if (!context.session?.itemId) {
+      return Response.json({ error: 'Please sign in to use the AI assistant.' }, { status: 401 });
+    }
+    const dashboardPermission = Reflect.get(permissions, 'canAccessDashboard');
+    // Two family members use the same role flag in dashboard middleware but
+    // do not export a named helper. Preserve that existing policy there.
+    const canAccessDashboard = typeof dashboardPermission === 'function'
+      ? await (dashboardPermission as (args: { session: unknown }) => unknown)({ session: context.session })
+      : context.session.data?.role?.canAccessDashboard === true;
+    if (canAccessDashboard !== true) {
+      return Response.json({ error: 'Dashboard access is required.' }, { status: 403 });
+    }
+
     if (body.useLocalKeys === true) {
       if (typeof body.apiKey !== 'string' || !body.apiKey || typeof body.model !== 'string' || !body.model) {
         return Response.json({ error: 'Local API key and model are required.' }, { status: 400 });
@@ -36,25 +58,7 @@ export async function POST(req: Request) {
       model = body.model;
       maxTokens = body.maxTokens ? parseInt(String(body.maxTokens), 10) : undefined;
     } else {
-      // Reuse Keystone's session and permissions; never accept browser-supplied shared credentials.
-      // Forward only the session cookie, not bearer/API-key headers.
-      const context = await keystoneContext.withRequest({
-        headers: { cookie: req.headers.get('cookie') || '' },
-        method: req.method,
-        url: '/api/completion',
-      } as IncomingMessage);
-      if (!context.session?.itemId) {
-        return Response.json({ error: 'Please sign in to use shared AI.' }, { status: 401 });
-      }
-      const dashboardPermission = Reflect.get(permissions, 'canAccessDashboard');
-      // Two family members use the same role flag in dashboard middleware but
-      // do not export a named helper. Preserve that existing policy there.
-      const canAccessDashboard = typeof dashboardPermission === 'function'
-        ? await (dashboardPermission as (args: { session: unknown }) => unknown)({ session: context.session })
-        : context.session.data?.role?.canAccessDashboard === true;
-      if (canAccessDashboard !== true) {
-        return Response.json({ error: 'Dashboard access is required.' }, { status: 403 });
-      }
+      // Never accept browser-supplied shared credentials.
       if (!process.env.OPENROUTER_API_KEY || !process.env.OPENROUTER_MODEL) {
         return Response.json({ error: 'Shared AI is not available.' }, { status: 503 });
       }
@@ -78,13 +82,18 @@ export async function POST(req: Request) {
       return Response.json({ error: 'Unable to validate AI credentials.' }, { status: 401 });
     }
 
-    const baseUrl = await getBaseUrl();
-    const mcpEndpoint = `${baseUrl}/api/mcp-transport/http`;
+    // The MCP endpoint of this same server, over loopback; never a URL built from request headers
+    const mcpEndpoint = `${await getInternalBaseUrl()}/api/mcp-transport/http`;
     const cookie = req.headers.get('cookie') || '';
+    const originHeaders = await getInternalRequestHeaders();
 
     const endpoint = new URL(mcpEndpoint);
     const transport = new StreamableHTTPClientTransport(endpoint, {
-      fetch: createScopedMcpFetch(endpoint, cookie),
+      fetch: createScopedMcpFetch(endpoint, cookie, (url, init) => {
+        const headers = new Headers(init?.headers);
+        for (const [name, value] of Object.entries(originHeaders)) headers.set(name, value);
+        return fetch(url, { ...init, headers });
+      }),
     });
     mcpClient = await createMCPClient({ transport });
     const aiTools = await mcpClient.tools();

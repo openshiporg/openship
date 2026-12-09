@@ -92,7 +92,7 @@ test('GraphQL errors log only a fixed message and admitted codes; no request/var
   });
   const instance = sandbox({ mocks: {
     '@/features/dashboard/lib/cookies': { getAuthHeaders: async () => ({}) },
-    '@/features/dashboard/lib/getBaseUrl': { getGraphQLEndpoint: async () => 'https://test.invalid/api/graphql' },
+    '@/features/dashboard/lib/getBaseUrl': { getGraphQLEndpoint: async () => 'https://test.invalid/api/graphql', getInternalRequestHeaders: async () => ({}) },
     'graphql-request': { GraphQLClient: class { async request() { throw error; } } },
   } });
   const result = await instance.load('features/dashboard/lib/keystoneClient.ts').keystoneClient('query', { password: 'synthetic-password' });
@@ -108,7 +108,7 @@ test('multipart GraphQL failures and thrown fetch errors are also sanitized', as
       return Response.json({ errors: [{ message: 'synthetic-password', extensions: { code: 'FORBIDDEN' } }] });
     }, mocks: {
       '@/features/dashboard/lib/cookies': { getAuthHeaders: async () => ({}) },
-      '@/features/dashboard/lib/getBaseUrl': { getGraphQLEndpoint: async () => 'https://test.invalid/api/graphql' },
+      '@/features/dashboard/lib/getBaseUrl': { getGraphQLEndpoint: async () => 'https://test.invalid/api/graphql', getInternalRequestHeaders: async () => ({}) },
       'graphql-request': { GraphQLClient: class {} },
     } });
     const result = await instance.load('features/dashboard/lib/keystoneClient.ts').keystoneClient('mutation', { upload: new File(['test'], 'test.txt') });
@@ -179,7 +179,8 @@ function completionSandbox({ session, env = {}, validationStatus = 200, provider
     '@modelcontextprotocol/sdk/client/streamableHttp.js': { StreamableHTTPClientTransport: class {
       constructor(endpoint, options) { captures.transports.push({ endpoint, options }); }
     } },
-    '@/features/dashboard/lib/getBaseUrl': { getBaseUrl: async () => 'https://trusted.invalid' },
+    '@/features/dashboard/lib/getBaseUrl': { getInternalBaseUrl: async () => 'http://127.0.0.1:3000',
+      getInternalRequestHeaders: async () => ({ 'x-openship-origin': 'synthetic-origin-header' }) },
     '@/features/keystone/context': { keystoneContext: { withRequest: async request => {
       captures.sessions.push(request); return { session };
     } } },
@@ -207,6 +208,15 @@ test('anonymous and non-dashboard shared requests fail before reading server key
   }
 });
 
+test('a user-supplied key does not skip sign-in: anonymous and non-dashboard local requests are refused', async () => {
+  for (const [session, status] of [[undefined, 401], [{ itemId: 'customer', data: { role: {} } }, 403]]) {
+    const { POST, captures } = completionSandbox({ session });
+    const response = await POST(completionRequest({ useLocalKeys: true, apiKey: 'synthetic-local-key', model: 'local-model' }));
+    assert.equal(response.status, status);
+    assert.equal(captures.network.length, 0); assert.equal(captures.models.length, 0); assert.equal(captures.transports.length, 0);
+  }
+});
+
 test('async permission denials are awaited, and legacy role-only dashboard policy stays fail-closed', async () => {
   const env = { OPENROUTER_API_KEY: 'synthetic-key', OPENROUTER_MODEL: 'test' };
   const denied = completionSandbox({ session: operator, env, permissionHelper: async () => false });
@@ -221,7 +231,7 @@ test('async permission denials are awaited, and legacy role-only dashboard polic
 test('shared and local requests stream end-to-end through mocked provider/MCP without exposing keys', async () => {
   const originalFetch = globalThis.fetch;
   for (const local of [false, true]) {
-    const { POST, captures, logs } = completionSandbox({ session: local ? undefined : operator,
+    const { POST, captures, logs } = completionSandbox({ session: operator,
       env: { OPENROUTER_API_KEY: 'synthetic-shared-key', OPENROUTER_MODEL: 'shared-model', OPENROUTER_MAX_TOKENS: '42' } });
     const response = await POST(completionRequest({ useLocalKeys: local, apiKey: 'synthetic-local-key', model: 'local-model', maxTokens: 99 }));
     assert.equal(response.status, 200);
@@ -233,7 +243,9 @@ test('shared and local requests stream end-to-end through mocked provider/MCP wi
     assert.equal(captures.streams[0].messages[0].parts[0].text, 'hello');
     assert.equal(captures.network[0].init.headers.Cookie, undefined);
     assert.doesNotMatch(JSON.stringify(logs), /synthetic/);
-    assert.equal(captures.sessions.length, local ? 0 : 1);
+    assert.equal(captures.sessions.length, 1);
+    // The MCP call stays on this server (loopback), whatever the request headers say
+    assert.equal(captures.transports[0].endpoint.href, 'http://127.0.0.1:3000/api/mcp-transport/http');
   }
   assert.equal(globalThis.fetch, originalFetch);
 });
@@ -241,9 +253,9 @@ test('shared and local requests stream end-to-end through mocked provider/MCP wi
 test('missing configuration/local key and provider failures return plain errors without detail leaks', async () => {
   for (const [options, body, expected] of [
     [{ session: operator }, { useLocalKeys: false }, 503],
-    [{}, { useLocalKeys: true }, 400],
-    [{ validationStatus: 401 }, { useLocalKeys: true, apiKey: 'synthetic-key', model: 'test' }, 401],
-    [{ providerError: true }, { useLocalKeys: true, apiKey: 'synthetic-key', model: 'test' }, 500],
+    [{ session: operator }, { useLocalKeys: true }, 400],
+    [{ session: operator, validationStatus: 401 }, { useLocalKeys: true, apiKey: 'synthetic-key', model: 'test' }, 401],
+    [{ session: operator, providerError: true }, { useLocalKeys: true, apiKey: 'synthetic-key', model: 'test' }, 500],
   ]) {
     const { POST, logs } = completionSandbox(options);
     const response = await POST(completionRequest(body));
@@ -356,7 +368,7 @@ test('signed-in middleware redirects sanitize hostile from values too', async ()
   const instance = sandbox({ mocks: {
     'next/server': { NextResponse: { redirect: url => ({ url: String(url) }), next: () => ({ next: true }) } },
     'graphql-request': { GraphQLClient: class {}, ClientError: class extends Error {} },
-    '@/features/dashboard/lib/getBaseUrl': { getGraphQLEndpoint: async () => 'https://trusted.invalid/api/graphql' },
+    '@/features/dashboard/lib/getBaseUrl': { getGraphQLEndpoint: async () => 'https://trusted.invalid/api/graphql', getInternalRequestHeaders: async () => ({}) },
   } });
   const { handleDashboardRoutes } = instance.load('features/dashboard/middleware.ts');
   for (const from of ['//evil.invalid', '/%255cevil.invalid', 'https://evil.invalid', '/dashboard/contacts']) {
@@ -402,5 +414,43 @@ test('all dashboard console arguments are fixed diagnostics, admitted codes, or 
       ts.forEachChild(node, check);
     }
     check(ast);
+  }
+});
+
+test('MCP transport needs a Keystone session, reads only the cookie, and never builds a URL from request headers', async () => {
+  for (const session of [undefined, { itemId: 'operator' }]) {
+    const network = []; const sessions = [];
+    const instance = sandbox({ fetch: async (url, init) => {
+      network.push({ url: String(url), init });
+      return Response.json({ data: {} });
+    }, mocks: {
+      '@modelcontextprotocol/sdk/server/index.js': { Server: class {} },
+      '@modelcontextprotocol/sdk/types.js': {},
+      'graphql': { getIntrospectionQuery: () => 'query Introspection', buildClientSchema: () => ({}),
+        isNonNullType: () => false, isListType: () => false, isInputObjectType: () => false },
+      '@/features/dashboard/lib/getBaseUrl': { getGraphQLEndpoint: async () => 'http://127.0.0.1:3000/api/graphql',
+        getInternalRequestHeaders: async () => ({}) },
+      '@/features/keystone/context': { keystoneContext: { withRequest: async request => {
+        sessions.push(request); return { session };
+      } } },
+    } });
+    const { POST, GET } = instance.load('app/api/mcp-transport/[transport]/route.ts');
+    const response = await POST(new Request('https://trusted.invalid/api/mcp-transport/http', { method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: 'keystonejs-session=synthetic-session',
+        authorization: 'Bearer synthetic-ignored', 'x-forwarded-host': 'evil.invalid', 'x-forwarded-proto': 'http' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+    }), { params: Promise.resolve({ transport: 'http' }) });
+    assert.deepEqual(Object.keys(sessions[0].headers), ['cookie']);
+    if (!session) {
+      assert.equal(response.status, 401);
+      assert.equal(network.length, 0);
+    } else {
+      assert.equal(response.status, 200);
+      assert.deepEqual(network.map(request => request.url), ['http://127.0.0.1:3000/api/graphql']);
+      assert.equal(network[0].init.redirect, 'error');
+    }
+    const info = await (await GET(new Request('https://trusted.invalid/api/mcp-transport/http'),
+      { params: Promise.resolve({ transport: 'http' }) })).json();
+    assert.deepEqual(Object.keys(info).sort(), ['message', 'transport']);
   }
 });

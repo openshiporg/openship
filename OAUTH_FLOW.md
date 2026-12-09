@@ -198,6 +198,7 @@ Implement Solution 2 - OpenFront Apps Marketplace:
 1. **State Parameter**: Must include nonce to prevent CSRF attacks
 2. **Credential Passing**: Use encrypted JWT when passing credentials between platforms
 3. **Validation**: Always validate redirect URIs match expected patterns
+4. **Callback origin**: The redirect URI, the post-callback redirect and the pending-grant cookie use `APP_URL` when it is set, otherwise the request `Host`. `X-Forwarded-Host` and `X-Forwarded-Proto` are never read (`features/keystone/lib/appOrigin.ts`). The cookie is always `Secure` in production.
 
 ## Developer Experience Improvements
 

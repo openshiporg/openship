@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { appOriginFromContext } from "../../lib/appOrigin";
 
 export type WebhookResourceKind = "shop" | "channel";
 
@@ -102,17 +103,8 @@ export function assertWebhookBelongsToResource(input: {
 }
 
 export function requestOrigin(context: any): string | null {
-  const headers = context?.req?.headers || {};
-  const hostValue = headers["x-forwarded-host"] || headers.host;
-  const protocolValue = headers["x-forwarded-proto"] || "https";
-  const host = Array.isArray(hostValue) ? hostValue[0] : hostValue;
-  const protocol = Array.isArray(protocolValue) ? protocolValue[0] : protocolValue;
-  if (!host) return null;
-  try {
-    return new URL(`${String(protocol).split(",")[0]}://${String(host).split(",")[0]}`).origin;
-  } catch {
-    return null;
-  }
+  // APP_URL when set, otherwise the request Host; never X-Forwarded-*
+  return appOriginFromContext(context);
 }
 
 export async function requireWebhookOwner(

@@ -12,7 +12,9 @@ import {
   isListType,
   isInputObjectType,
 } from 'graphql';
-import { getBaseUrl } from '@/features/dashboard/lib/getBaseUrl';
+import type { IncomingMessage } from 'node:http';
+import { getGraphQLEndpoint, getInternalRequestHeaders } from '@/features/dashboard/lib/getBaseUrl';
+import { keystoneContext } from '@/features/keystone/context';
 
 // Get simple type name for display
 function getSimpleTypeName(type: any): string {
@@ -32,7 +34,9 @@ async function executeGraphQL(query: string, graphqlEndpoint: string, cookie: st
     headers: {
       'Content-Type': 'application/json',
       'Cookie': cookie,
+      ...(await getInternalRequestHeaders()),
     },
+    redirect: 'error',
     body: JSON.stringify({ query }),
   });
 
@@ -50,7 +54,9 @@ async function getGraphQLSchema(graphqlEndpoint: string, cookie: string): Promis
     headers: { 
       'Content-Type': 'application/json',
       'Cookie': cookie,
+      ...(await getInternalRequestHeaders()),
     },
+    redirect: 'error',
     body: JSON.stringify({ query: getIntrospectionQuery() }),
   });
   
@@ -73,12 +79,28 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
   try {
     const { transport } = await params;
     
-    // Construct GraphQL endpoint
-    const baseUrl = await getBaseUrl();
-    const graphqlEndpoint = `${baseUrl}/api/graphql`;
-    
     // Extract cookie from request
     const cookie = request.headers.get('cookie') || ''
+
+    // Every call runs as one signed-in Keystone user. Only the session cookie is read.
+    const context = await keystoneContext.withRequest({
+      headers: { cookie },
+      method: request.method,
+      url: '/api/mcp-transport',
+    } as IncomingMessage);
+    if (!context.session?.itemId) {
+      return new Response(JSON.stringify({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32001, message: 'Authentication required' }
+      }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    // GraphQL on this same server, over loopback; never a URL built from request headers
+    const graphqlEndpoint = await getGraphQLEndpoint();
   
     // Get the GraphQL schema
     const schema = await getGraphQLSchema(graphqlEndpoint, cookie);
@@ -918,13 +940,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
 export async function GET(request: Request, { params }: { params: Promise<{ transport: string }> }) {
   const { transport } = await params;
   
-  const baseUrl = await getBaseUrl();
-  const graphqlEndpoint = `${baseUrl}/api/graphql`;
-  
   return new Response(JSON.stringify({ 
     message: 'Simple MCP Server is running',
-    transport: transport,
-    graphqlEndpoint
+    transport: transport
   }), {
     status: 200,
     headers: { 'Content-Type': 'application/json' },

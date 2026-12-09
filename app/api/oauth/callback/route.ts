@@ -82,7 +82,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid or expired state parameter' }, { status: 400 });
     }
 
+    // APP_URL when set, otherwise the request Host; never X-Forwarded-*.
     const baseUrl = await getBaseUrl();
+    if (!baseUrl) {
+      return NextResponse.json({ error: 'Unable to determine the Openship URL' }, { status: 500 });
+    }
+    // Same rule as the session cookie: always secure in production.
+    const secureCookie = process.env.NODE_ENV === 'production' || baseUrl.startsWith('https:');
     const redirectUri = `${baseUrl}/api/oauth/callback`;
 
     if (stateData.type === 'shop') {
@@ -122,7 +128,7 @@ export async function GET(request: NextRequest) {
       const response = NextResponse.redirect(redirectUrl);
       response.cookies.set(SHOP_OAUTH_PENDING_COOKIE, pendingGrant, {
         httpOnly: true,
-        secure: redirectUrl.protocol === 'https:',
+        secure: secureCookie,
         sameSite: 'lax',
         path: '/',
         maxAge: 10 * 60,
@@ -166,7 +172,7 @@ export async function GET(request: NextRequest) {
     const response = NextResponse.redirect(redirectUrl);
     response.cookies.set(CHANNEL_OAUTH_PENDING_COOKIE, pendingGrant, {
       httpOnly: true,
-      secure: redirectUrl.protocol === 'https:',
+      secure: secureCookie,
       sameSite: 'lax',
       path: '/',
       maxAge: 10 * 60,

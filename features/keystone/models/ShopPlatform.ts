@@ -2,6 +2,7 @@ import { list, group, graphql } from "@keystone-6/core";
 import { relationship, text, virtual, json } from "@keystone-6/core/fields";
 import { isSignedIn, rules, permissions, isSignedInFor } from "../access";
 import { trackingFields } from "./trackingFields";
+import { appOriginFromContext } from "../lib/appOrigin";
 
 export const ShopPlatform = list({
   access: {
@@ -30,21 +31,9 @@ export const ShopPlatform = list({
           field: graphql.field({
             type: graphql.String,
             resolve: async (item: any, args: any, context: any) => {
-              // Get the base URL from the request context
-              let baseUrl = '';
-              
-              // Try to get from request headers if available
-              if (context?.req?.headers) {
-                const headers = context.req.headers;
-                const host = headers['x-forwarded-host'] || headers['host'];
-                const protocol = headers['x-forwarded-proto'] || 'https';
-                
-                if (host) {
-                  baseUrl = `${protocol}://${host}`;
-                }
-              }
-              
-              
+              // APP_URL when set, otherwise the request Host; never X-Forwarded-*
+              const baseUrl = appOriginFromContext(context) || '';
+
               // Return simplified callback URL (no platform ID needed)
               return `${baseUrl}/api/oauth/callback`;
             },

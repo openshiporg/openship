@@ -97,6 +97,12 @@ openship/
    # Required - Session Security (must be at least 32 characters)
    SESSION_SECRET="your-very-long-session-secret-key-here-32-chars-minimum"
 
+   # Optional - Public address of this Openship (no trailing slash), used for OAuth redirect
+   # URIs, webhook endpoints and redirects. When unset, the request Host header is used, which
+   # is right on Railway, Vercel and other hosts that route on the domain. Set it behind your
+   # own reverse proxy, or when serving plain http on a non-localhost address.
+   APP_URL="https://openship.yourdomain.com"
+
    # Optional - SMTP configuration for email notifications
    SMTP_FROM="no-reply@yourdomain.com"
    SMTP_HOST="your-smtp-host"
