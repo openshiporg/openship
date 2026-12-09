@@ -94,7 +94,8 @@ openship/
    # Required - Database Connection
    DATABASE_URL="postgresql://username:password@localhost:5432/openship"
 
-   # Required - Session Security (must be at least 32 characters)
+   # Required - Session Security (at least 32 characters). Openship will not build or start
+   # without it. Generate one with: openssl rand -hex 32
    SESSION_SECRET="your-very-long-session-secret-key-here-32-chars-minimum"
 
    # Optional - Public address of this Openship (no trailing slash), used for OAuth redirect

@@ -12,10 +12,16 @@ import bcryptjs from "bcryptjs";
 
 const databaseURL = process.env.DATABASE_URL || "file:./keystone.db";
 
+// No built-in secret: a known default would let anyone forge sessions.
+const sessionSecret = process.env.SESSION_SECRET;
+if (!sessionSecret) throw new Error("SESSION_SECRET is required");
+if (sessionSecret.length < 32) {
+  throw new Error("SESSION_SECRET must be at least 32 characters long");
+}
+
 const sessionConfig = {
   maxAge: 60 * 60 * 24 * 360, // How long they stay signed in?
-  secret:
-    process.env.SESSION_SECRET || "this secret should only be used in testing",
+  secret: sessionSecret,
 };
 
 const listKey = "User";
