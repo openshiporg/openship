@@ -297,6 +297,7 @@ export async function placeMultipleOrders({
             status: "PENDING",
           },
           query: `
+            id
             orderId
             cartItems {
               channel {
