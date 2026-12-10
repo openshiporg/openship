@@ -4,6 +4,7 @@ import {
   claimSupplierPurchase,
   completeSupplierPurchase,
   markSupplierPurchaseUnknown,
+  releaseSupplierPurchase,
   shouldReconcileOpenFrontPurchase,
 } from "./supplierPurchaseClaim";
 
@@ -202,7 +203,13 @@ export async function placeMultipleOrders({
           idempotencyKey: claim.attemptKey,
         });
 
-        if (!orderPlacementRes.purchaseId || orderPlacementRes.error) {
+        if (orderPlacementRes.notPlaced && orderPlacementRes.error) {
+          await releaseSupplierPurchase(prisma, {
+            attemptKey: claim.attemptKey,
+            cartItemIds,
+            error: orderPlacementRes.error,
+          });
+        } else if (!orderPlacementRes.purchaseId || orderPlacementRes.error) {
           await markSupplierPurchaseUnknown(prisma, {
             attemptKey: claim.attemptKey,
             cartItemIds,

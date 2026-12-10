@@ -185,6 +185,44 @@ export async function completeSupplierPurchase(
   });
 }
 
+/**
+ * Gives a claim back when the supplier call is known to have bought nothing
+ * (for example the supplier refused the channel's token before any cart existed).
+ * The items return to PENDING with the real cause, ready to be placed again.
+ */
+export async function releaseSupplierPurchase(
+  prisma: any,
+  {
+    attemptKey,
+    cartItemIds,
+    error,
+  }: {
+    attemptKey: string;
+    cartItemIds: string[];
+    error: string;
+  }
+): Promise<void> {
+  await prisma.$transaction(async (tx: any) => {
+    const result = await tx.cartItem.updateMany({
+      where: {
+        id: { in: cartItemIds },
+        purchaseAttemptKey: attemptKey,
+        purchaseId: "",
+        status: { in: [SUPPLIER_PURCHASE_PROCESSING, SUPPLIER_PURCHASE_UNKNOWN] },
+      },
+      data: {
+        status: "PENDING",
+        purchaseAttemptKey: null,
+        purchaseClaimedAt: null,
+        error: `ORDER_PLACEMENT_ERROR: ${error}`,
+      },
+    });
+    if (result.count !== cartItemIds.length) {
+      throw new Error("Supplier purchase claim could not be released atomically");
+    }
+  });
+}
+
 export async function markSupplierPurchaseUnknown(
   prisma: any,
   {

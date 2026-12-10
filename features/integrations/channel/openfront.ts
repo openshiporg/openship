@@ -42,6 +42,9 @@ interface DeleteWebhookArgs {
   webhookId: string;
 }
 
+export const CHANNEL_TOKEN_REJECTED =
+  "The supplier did not accept this channel's access token. Nothing was ordered. Reconnect the channel or save a new access token, then place the order again.";
+
 // Helper function to get fresh access token with proper OAuth 2.0 flow
 const getFreshAccessToken = async (platform: OpenFrontPlatform) => {
   // Get channel with OAuth credentials from database
@@ -376,6 +379,29 @@ export async function createPurchaseFunction({
   }
 
   const openFrontClient = await createOpenFrontClient(platform);
+
+  // An OpenFront store answers a token it does not accept as an anonymous visitor,
+  // and the purchase then fails later with an unrelated cart error. Check first:
+  // nothing has been bought at this point, so the caller can safely retry.
+  const { authenticatedItem } = await openFrontClient.request(gql`
+    query ChannelTokenCheck {
+      authenticatedItem {
+        __typename
+      }
+    }
+  `) as any;
+  if (!authenticatedItem) {
+    return {
+      purchaseId: null,
+      orderNumber: null,
+      totalPrice: "0.00",
+      url: null,
+      lineItems: [],
+      status: "error",
+      notPlaced: true,
+      error: CHANNEL_TOKEN_REJECTED,
+    };
+  }
 
   try {
     // Step 1: Get region data with currency ID and taxRate (like storefront does)
