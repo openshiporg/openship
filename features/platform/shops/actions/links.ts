@@ -20,18 +20,16 @@ export async function getChannels(): Promise<ApiResponse> {
     `;
     
     const response = await keystoneClient(query);
-    console.log('RAW KEYSTONE RESPONSE:', JSON.stringify(response, null, 2));
     
     if (response.error) {
       return { success: false, error: response.error };
     }
     
     const channels = response.success ? (response.data?.channels || []) : [];
-    console.log('EXTRACTED CHANNELS:', JSON.stringify(channels, null, 2));
     
     return { success: true, data: { channels } };
   } catch (error: any) {
-    console.error('CHANNELS ERROR:', error);
+    console.error('CHANNELS ERROR:', error?.message);
     return { success: false, error: error.message };
   }
 }

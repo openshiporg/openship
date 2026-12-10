@@ -69,8 +69,6 @@ export interface ShopOrderData {
 
 export async function createOrderFromShopOrder(shopOrderData: ShopOrderData) {
   try {
-    console.log("=== Creating order from shop order ===");
-    console.log("Input shopOrderData:", JSON.stringify(shopOrderData, null, 2));
     
     // Build the order data exactly like the old Openship code
     const orderData: any = {
@@ -114,9 +112,6 @@ export async function createOrderFromShopOrder(shopOrderData: ShopOrderData) {
           lineItemId: item.lineItemId,
         }))
       };
-      console.log("Creating order with line items:", orderData.lineItems);
-    } else {
-      console.log("No line items provided for order creation");
     }
 
     // Add cart items using nested create (EXACT copy from old Openship)
@@ -135,8 +130,6 @@ export async function createOrderFromShopOrder(shopOrderData: ShopOrderData) {
       };
     }
 
-    // Log the final order data being sent to the mutation
-    console.log("Final orderData being sent to mutation:", JSON.stringify(orderData, null, 2));
 
     // Create the order with all nested items in one mutation (like old Openship)
     const createOrderMutation = `
@@ -179,7 +172,6 @@ export async function createOrderFromShopOrder(shopOrderData: ShopOrderData) {
       data: orderData
     });
     
-    console.log("GraphQL response:", JSON.stringify(orderResponse, null, 2));
 
     if (!orderResponse.success) {
       throw new Error(orderResponse.error || "Failed to create order");

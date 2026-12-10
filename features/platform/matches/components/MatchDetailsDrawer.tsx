@@ -59,9 +59,6 @@ export const MatchDetailsDrawer: React.FC<MatchDetailsDrawerProps> = ({
   initialCartItems = [],
   onMatchCreated,
 }) => {
-  // Debug logging
-  console.log('MatchDetailsDialog channels:', channels);
-  console.log('MatchDetailsDialog shops:', shops);
   const [selectedLineItems, setSelectedLineItems] = useState<SelectedLineItem[]>(initialLineItems);
   const [selectedCartItems, setSelectedCartItems] = useState<SelectedCartItem[]>(initialCartItems);
   const [loading, setLoading] = useState(false);

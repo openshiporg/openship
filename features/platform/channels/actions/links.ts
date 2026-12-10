@@ -29,7 +29,7 @@ export async function getShops(): Promise<ApiResponse> {
     
     return { success: true, data: { shops } };
   } catch (error: any) {
-    console.error('SHOPS ERROR:', error);
+    console.error('SHOPS ERROR:', error?.message);
     return { success: false, error: error.message };
   }
 }

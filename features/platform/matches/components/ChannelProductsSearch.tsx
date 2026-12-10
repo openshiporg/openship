@@ -51,8 +51,6 @@ const useDebounce = (value: string, delay: number) => {
 export const ChannelProductsSearch: React.FC<ChannelProductsSearchProps> = ({
   channels,
 }) => {
-  // Debug logging
-  console.log('ChannelProductsSearch channels:', channels);
   const [selectedChannelId, setSelectedChannelId] = useState(channels[0]?.id || '');
   const [searchEntry, setSearchEntry] = useState('');
   const [searchResults, setSearchResults] = useState<Record<string, Product[]>>({});

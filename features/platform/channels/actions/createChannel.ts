@@ -47,7 +47,6 @@ export async function createChannel(data: CreateChannelInput) {
   };
 
   const response = await keystoneClient(mutation, variables);
-  console.log('Created channel response:', response);
   
   if (response.success && response.data?.createChannel) {
     return { success: true, channel: response.data.createChannel };
