@@ -3,6 +3,7 @@ import { GraphQLClient, gql } from "graphql-request";
 import { keystoneContext } from '@/features/keystone/context';
 import { openFrontChannelEvents } from '../openfront-webhook-topics';
 import { buildOpenFrontOAuthUrl } from '../lib/openfront-oauth-url';
+import { pickOpenFrontPrice } from '../lib/openfront-price';
 
 interface OpenFrontPlatform {
   id?: string;
@@ -234,7 +235,7 @@ export async function searchProductsFunction({
     product.productVariants
       .filter((variant: any) => variant.inventoryQuantity > 0) // Only variants with inventory
       .map((variant: any) => {
-        const firstPrice = variant.prices[0];
+        const firstPrice = pickOpenFrontPrice(variant.prices);
         const firstImage = product.productImages[0];
         
         return {
@@ -333,7 +334,7 @@ export async function getProductFunction({
     throw new Error("Product variant not available for fulfillment from OpenFront");
   }
 
-  const firstPrice = variant.prices[0];
+  const firstPrice = pickOpenFrontPrice(variant.prices, currencyCode);
   const firstImage = product.productImages[0];
 
   const transformedProduct = {
