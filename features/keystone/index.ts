@@ -9,12 +9,18 @@ import Iron from "@hapi/iron";
 import * as cookie from "cookie";
 import { hashApiKeySync } from "./lib/crypto-utils";
 import bcryptjs from "bcryptjs";
+import { withMcpBearerSessions } from "./mcp-oauth/session";
 
 const databaseURL = process.env.DATABASE_URL || "file:./keystone.db";
 
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required`);
+  return value;
+}
+
 // No built-in secret: a known default would let anyone forge sessions.
-const sessionSecret = process.env.SESSION_SECRET;
-if (!sessionSecret) throw new Error("SESSION_SECRET is required");
+const sessionSecret = requiredEnv("SESSION_SECRET");
 if (sessionSecret.length < 32) {
   throw new Error("SESSION_SECRET must be at least 32 characters long");
 }
@@ -268,7 +274,9 @@ export default withAuth(
     ui: {
       isAccessAllowed: ({ session }) => session?.data.role?.canAccessDashboard ?? false,
     },
-    session: statelessSessions(sessionConfig),
+    // MCP OAuth bearer tokens (mcp_at_) resolve to the approving user; cookies,
+    // API keys (osp_) and sealed session tokens go to statelessSessions unchanged.
+    session: withMcpBearerSessions(statelessSessions(sessionConfig)),
     graphql: {
       extendGraphqlSchema,
     },

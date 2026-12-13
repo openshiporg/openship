@@ -13,6 +13,8 @@ import { Match } from "./Match";
 import { Link } from "./Link";
 import { ShopPlatform } from "./ShopPlatform";
 import { ChannelPlatform } from "./ChannelPlatform";
+import { OAuthApp } from "./OAuthApp";
+import { OAuthToken } from "./OAuthToken";
 // Add other imports here if needed
 
 // Export individual models for direct import
@@ -31,7 +33,9 @@ export {
   ChannelItem,
   Match,
   Link,
-  TrackingDetail
+  TrackingDetail,
+  OAuthApp,
+  OAuthToken
 };
 
 // Also export as models object for compatibility
@@ -59,5 +63,10 @@ export const models = {
   // Linking & Tracking Models
   Link,
   TrackingDetail,
+
+  // MCP OAuth (connected apps such as Claude and ChatGPT); separate from the
+  // shop/channel OAuth connection flow under /api/oauth
+  OAuthApp,
+  OAuthToken,
   // Add other models here as needed
 };

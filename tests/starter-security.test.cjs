@@ -417,8 +417,15 @@ test('all dashboard console arguments are fixed diagnostics, admitted codes, or 
   }
 });
 
-test('MCP transport needs a Keystone session, reads only the cookie, and never builds a URL from request headers', async () => {
-  for (const session of [undefined, { itemId: 'operator' }]) {
+test('MCP transport needs a Keystone session (cookie or MCP OAuth bearer), calls GraphQL over loopback, and never builds a URL from request headers', async () => {
+  const cases = [
+    { session: undefined, headers: { cookie: 'keystonejs-session=synthetic-session' }, forwarded: null },
+    { session: { itemId: 'operator' }, headers: { cookie: 'keystonejs-session=synthetic-session' },
+      forwarded: { Cookie: 'keystonejs-session=synthetic-session' }, seen: ['cookie'] },
+    { session: { itemId: 'operator' }, headers: { cookie: 'keystonejs-session=synthetic-session', authorization: 'Bearer mcp_at_synthetic' },
+      forwarded: { Authorization: 'Bearer mcp_at_synthetic' }, seen: ['authorization'] },
+  ];
+  for (const { session, headers, forwarded, seen } of cases) {
     const network = []; const sessions = [];
     const instance = sandbox({ fetch: async (url, init) => {
       network.push({ url: String(url), init });
@@ -426,8 +433,9 @@ test('MCP transport needs a Keystone session, reads only the cookie, and never b
     }, mocks: {
       '@modelcontextprotocol/sdk/server/index.js': { Server: class {} },
       '@modelcontextprotocol/sdk/types.js': {},
-      'graphql': { getIntrospectionQuery: () => 'query Introspection', buildClientSchema: () => ({}),
+      'graphql': { getIntrospectionQuery: () => 'query Introspection', buildClientSchema: () => ({ getQueryType: () => null, getMutationType: () => null, getTypeMap: () => ({}) }),
         isNonNullType: () => false, isListType: () => false, isInputObjectType: () => false },
+      'node:crypto': require('node:crypto'),
       '@/features/dashboard/lib/getBaseUrl': { getGraphQLEndpoint: async () => 'http://127.0.0.1:3000/api/graphql',
         getInternalRequestHeaders: async () => ({}) },
       '@/features/keystone/context': { keystoneContext: { withRequest: async request => {
@@ -436,21 +444,27 @@ test('MCP transport needs a Keystone session, reads only the cookie, and never b
     } });
     const { POST, GET } = instance.load('app/api/mcp-transport/[transport]/route.ts');
     const response = await POST(new Request('https://trusted.invalid/api/mcp-transport/http', { method: 'POST',
-      headers: { 'content-type': 'application/json', cookie: 'keystonejs-session=synthetic-session',
-        authorization: 'Bearer synthetic-ignored', 'x-forwarded-host': 'evil.invalid', 'x-forwarded-proto': 'http' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+      headers: { 'content-type': 'application/json', host: 'trusted.invalid', ...headers, 'x-forwarded-host': 'evil.invalid', 'x-forwarded-proto': 'http' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     }), { params: Promise.resolve({ transport: 'http' }) });
-    assert.deepEqual(Object.keys(sessions[0].headers), ['cookie']);
     if (!session) {
       assert.equal(response.status, 401);
+      assert.match(response.headers.get('www-authenticate'), /^Bearer resource_metadata="https:\/\/trusted\.invalid\/\.well-known\/oauth-protected-resource/);
+      assert.doesNotMatch(response.headers.get('www-authenticate'), /evil/);
       assert.equal(network.length, 0);
     } else {
+      // A bearer token wins over a cookie; only that one credential is read and forwarded.
+      assert.deepEqual(Object.keys(sessions[0].headers), seen);
       assert.equal(response.status, 200);
-      assert.deepEqual(network.map(request => request.url), ['http://127.0.0.1:3000/api/graphql']);
-      assert.equal(network[0].init.redirect, 'error');
+      assert.ok(network.length > 0);
+      for (const request of network) {
+        assert.equal(request.url, 'http://127.0.0.1:3000/api/graphql');
+        assert.equal(request.init.redirect, 'error');
+        for (const [name, value] of Object.entries(forwarded)) assert.equal(request.init.headers[name], value);
+        assert.equal(Object.keys(request.init.headers).filter(name => /cookie|authorization/i.test(name)).length, 1);
+      }
     }
-    const info = await (await GET(new Request('https://trusted.invalid/api/mcp-transport/http'),
-      { params: Promise.resolve({ transport: 'http' }) })).json();
-    assert.deepEqual(Object.keys(info).sort(), ['message', 'transport']);
+    // Stateless Streamable HTTP: no server-initiated stream.
+    assert.equal((await GET(new Request('https://trusted.invalid/api/mcp-transport/http'))).status, 405);
   }
 });

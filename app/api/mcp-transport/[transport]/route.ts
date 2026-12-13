@@ -12,9 +12,16 @@ import {
   isListType,
   isInputObjectType,
 } from 'graphql';
-import type { IncomingMessage } from 'node:http';
 import { getGraphQLEndpoint, getInternalRequestHeaders } from '@/features/dashboard/lib/getBaseUrl';
 import { keystoneContext } from '@/features/keystone/context';
+import { authorizeMcpRequest, serveMcp } from '@/features/keystone/mcp-oauth/http';
+
+// What initialize and server/discover report. Modern (2026-07-28) clients skip the
+// handshake; serveMcp answers both eras and shapes results for the caller's version.
+const MCP_SERVER = {
+  serverInfo: { name: 'simple-mcp-server', version: '1.0.0' },
+  capabilities: { tools: { listChanged: true } },
+};
 
 // Get simple type name for display
 function getSimpleTypeName(type: any): string {
@@ -27,13 +34,13 @@ function getSimpleTypeName(type: any): string {
   return type.name || type.toString();
 }
 
-// Execute GraphQL query with authentication
-async function executeGraphQL(query: string, graphqlEndpoint: string, cookie: string): Promise<any> {
+// Execute GraphQL query as the caller: their session cookie, or their MCP OAuth bearer token
+async function executeGraphQL(query: string, graphqlEndpoint: string, auth: Record<string, string>): Promise<any> {
   const response = await fetch(graphqlEndpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Cookie': cookie,
+      ...auth,
       ...(await getInternalRequestHeaders()),
     },
     redirect: 'error',
@@ -48,12 +55,12 @@ async function executeGraphQL(query: string, graphqlEndpoint: string, cookie: st
 }
 
 // Get GraphQL schema from introspection
-async function getGraphQLSchema(graphqlEndpoint: string, cookie: string): Promise<GraphQLSchema> {
+async function getGraphQLSchema(graphqlEndpoint: string, auth: Record<string, string>): Promise<GraphQLSchema> {
   const response = await fetch(graphqlEndpoint, {
     method: 'POST',
     headers: { 
       'Content-Type': 'application/json',
-      'Cookie': cookie,
+      ...auth,
       ...(await getInternalRequestHeaders()),
     },
     redirect: 'error',
@@ -79,64 +86,25 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
   try {
     const { transport } = await params;
     
-    // Extract cookie from request
-    const cookie = request.headers.get('cookie') || ''
-
-    // Every call runs as one signed-in Keystone user. Only the session cookie is read.
-    const context = await keystoneContext.withRequest({
-      headers: { cookie },
-      method: request.method,
-      url: '/api/mcp-transport',
-    } as IncomingMessage);
-    if (!context.session?.itemId) {
-      return new Response(JSON.stringify({
-        jsonrpc: '2.0',
-        id: null,
-        error: { code: -32001, message: 'Authentication required' }
-      }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-
     // GraphQL on this same server, over loopback; never a URL built from request headers
     const graphqlEndpoint = await getGraphQLEndpoint();
-  
-    // Get the GraphQL schema
-    const schema = await getGraphQLSchema(graphqlEndpoint, cookie);
     
     // Parse the JSON-RPC request
     const body = await request.json();
-    
-    // Handle the request based on method
-    if (body.method === 'initialize') {
-      return new Response(JSON.stringify({
-        jsonrpc: '2.0',
-        id: body.id,
-        result: {
-          protocolVersion: '2024-11-05',
-          capabilities: {
-            tools: { listChanged: true },
-          },
-          serverInfo: {
-            name: 'simple-mcp-server',
-            version: '1.0.0'
-          }
-        }
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    } else if (body.method === 'notifications/initialized') {
-      return new Response(JSON.stringify({
-        jsonrpc: '2.0',
-        id: body.id,
-        result: {}
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    } else if (body.method === 'tools/list') {
+
+    // Every call runs as one Keystone user: the session cookie (built-in assistant)
+    // or an MCP OAuth token. Without either, answer with the OAuth challenge.
+    const authorization = await authorizeMcpRequest(keystoneContext, request, body);
+    if (authorization instanceof Response) return authorization;
+    const auth = authorization.forwardHeaders;
+
+    // initialize, server/discover, ping, notifications and version checks are
+    // answered by serveMcp; tools run below as the signed-in user.
+    return await serveMcp(request, body, MCP_SERVER, async () => {
+    // Get the GraphQL schema
+    const schema = await getGraphQLSchema(graphqlEndpoint, auth);
+
+    if (body.method === 'tools/list') {
       // Return tools
       const tools: Tool[] = [{
         name: 'listModels',
@@ -386,7 +354,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
           `.trim();
           
           // Execute the query
-          const result = await executeGraphQL(queryString, graphqlEndpoint, cookie || '');
+          const result = await executeGraphQL(queryString, graphqlEndpoint, auth);
           
           return new Response(JSON.stringify({
             jsonrpc: '2.0',
@@ -639,7 +607,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
           `.trim();
           
           // Execute the mutation
-          const result = await executeGraphQL(mutationString, graphqlEndpoint, cookie || '');
+          const result = await executeGraphQL(mutationString, graphqlEndpoint, auth);
           
           // Mark that data has changed
           dataHasChanged = true;
@@ -678,7 +646,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
           `.trim();
           
           // Execute the mutation
-          const result = await executeGraphQL(mutationString, graphqlEndpoint, cookie || '');
+          const result = await executeGraphQL(mutationString, graphqlEndpoint, auth);
           
           // Mark that data has changed
           dataHasChanged = true;
@@ -716,7 +684,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
           `.trim();
           
           // Execute the mutation
-          const result = await executeGraphQL(mutationString, graphqlEndpoint, cookie || '');
+          const result = await executeGraphQL(mutationString, graphqlEndpoint, auth);
           
           // Mark that data has changed
           dataHasChanged = true;
@@ -869,7 +837,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
           `.trim();
           
           // Execute the search query
-          const result = await executeGraphQL(queryString, graphqlEndpoint, cookie || '');
+          const result = await executeGraphQL(queryString, graphqlEndpoint, auth);
           
           return new Response(JSON.stringify({
             jsonrpc: '2.0',
@@ -921,6 +889,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    });
   } catch (error) {
     return new Response(JSON.stringify({
       jsonrpc: '2.0',
@@ -937,14 +906,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ tra
   }
 }
 
-export async function GET(request: Request, { params }: { params: Promise<{ transport: string }> }) {
-  const { transport } = await params;
-  
-  return new Response(JSON.stringify({ 
-    message: 'Simple MCP Server is running',
-    transport: transport
-  }), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
+// Stateless Streamable HTTP: no server-initiated SSE stream, so GET is 405 (MCP spec).
+export async function GET() {
+  return new Response(JSON.stringify({ error: 'Method not allowed. POST JSON-RPC to this endpoint.' }), {
+    status: 405,
+    headers: { 'Content-Type': 'application/json', Allow: 'POST' },
   });
 }
